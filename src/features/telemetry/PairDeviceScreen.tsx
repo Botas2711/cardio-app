@@ -89,7 +89,7 @@ export const PairDeviceScreen: React.FC = () => {
       if (connected) {
         showSuccess(
           '¡Dispositivo Conectado!',
-          `Se estableció conexión exitosa con ${device.name}.\n\nPara mantener el monitoreo continuo de PPM y SpO₂:\nMantén activa la "Transmisión de frecuencia cardíaca" o un entrenamiento en tu Huawei Band mientras usas CardioApp.`,
+          `Se estableció conexión exitosa con ${device.name}.\n\nPara mantener el monitoreo continuo de PPM y SpO₂:\nMantén activa la "Transmisión de frecuencia cardíaca" o un entrenamiento en tu Huawei Band mientras usas PonteCorazonPe.`,
           () => navigation.goBack()
         );
       }

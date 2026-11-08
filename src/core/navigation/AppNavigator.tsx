@@ -21,7 +21,7 @@ export const AppNavigator: React.FC = () => {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={AppTheme.colors.primary} />
-        <Text style={styles.loadingText}>Cargando CardioApp...</Text>
+        <Text style={styles.loadingText}>Cargando PonteCorazonPe...</Text>
       </View>
     );
   }

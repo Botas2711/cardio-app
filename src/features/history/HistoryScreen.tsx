@@ -35,6 +35,22 @@ const TIME_LABELS_MAP: Record<TimeSlotType, string[]> = {
   TODO: ['08:00', '12:00', '16:00', '20:00'],
 };
 
+const isCurrentDay = (fechaHoraStr?: string): boolean => {
+  if (!fechaHoraStr) {
+    return false;
+  }
+  const itemDate = new Date(fechaHoraStr);
+  if (isNaN(itemDate.getTime())) {
+    return false;
+  }
+  const today = new Date();
+  return (
+    itemDate.getFullYear() === today.getFullYear() &&
+    itemDate.getMonth() === today.getMonth() &&
+    itemDate.getDate() === today.getDate()
+  );
+};
+
 export const HistoryScreen: React.FC = () => {
   const navigation = useNavigation<HistoryScreenNavigationProp>();
   const { patientProfile, recentAlertsList, syncTelemetryWithBackend } = useTelemetry();
@@ -54,46 +70,44 @@ export const HistoryScreen: React.FC = () => {
         ? resumen.puntosGrafico
         : [];
 
+      // Filtrar estrictamente para incluir únicamente registros pertenecientes al día actual
+      const puntosDelDiaActual = puntos24h.filter((item: any) => isCurrentDay(item?.fechaHora));
+
       if (slot === 'TODO') {
-        if (puntos24h.length > 0) {
-          const points = puntos24h
+        if (puntosDelDiaActual.length > 0) {
+          const points = puntosDelDiaActual
             .map((item: any) => Number(item.pulsoPpm))
             .filter((pulse: number) => !isNaN(pulse) && pulse > 0);
 
           if (points.length > 0) {
             setLivePoints(points);
-            const avg = resumen.promedioPulso ?? resumen.promedioPpm;
-            if (avg !== undefined && avg !== null && !isNaN(avg)) {
-              setLiveAverageBpm(Math.round(Number(avg)));
-            } else {
-              const calculatedAvg = Math.round(points.reduce((a: number, b: number) => a + b, 0) / points.length);
-              setLiveAverageBpm(calculatedAvg);
-            }
+            const calculatedAvg = Math.round(
+              points.reduce((accumulator: number, currentVal: number) => accumulator + currentVal, 0) / points.length
+            );
+            setLiveAverageBpm(calculatedAvg);
             return;
           }
         }
       } else {
-        // Consultar primero el endpoint de bloque horario del backend
+        // Consultar primero el endpoint de bloque horario del backend para la fecha actual
         const targetBloque = slot === 'MANANA' ? 'MANANA' : slot;
         let bloqueReadings: any[] = [];
-        let backendAvg: number | null = null;
 
         try {
-          const bloqueData = await getBlockTelemetryApi(targetPatientId, targetBloque);
+          const todayIsoDate = new Date().toISOString().split('T')[0];
+          const bloqueData = await getBlockTelemetryApi(targetPatientId, targetBloque, todayIsoDate);
           const rawLecturas = bloqueData?.lecturas || bloqueData?.registros;
           if (Array.isArray(rawLecturas) && rawLecturas.length > 0) {
-            bloqueReadings = rawLecturas;
-            if (bloqueData.promedioPulso !== undefined && bloqueData.promedioPulso !== null) {
-              backendAvg = Math.round(Number(bloqueData.promedioPulso));
-            }
+            // Filtrar únicamente lecturas que coincidan con el día actual
+            bloqueReadings = rawLecturas.filter((item: any) => isCurrentDay(item?.fechaHora));
           }
         } catch (bloqueErr) {
           console.log('[HistoryScreen] Aviso en consulta de bloque horario:', bloqueErr);
         }
 
-        // Si el bloque horario del backend no retornó registros, filtrar puntos24h por hora local del dispositivo
-        if (bloqueReadings.length === 0 && puntos24h.length > 0) {
-          bloqueReadings = puntos24h.filter((item: any) => {
+        // Si el bloque horario del backend no retornó registros, filtrar puntosDelDiaActual por hora local del dispositivo
+        if (bloqueReadings.length === 0 && puntosDelDiaActual.length > 0) {
+          bloqueReadings = puntosDelDiaActual.filter((item: any) => {
             if (!item?.fechaHora) return false;
             const hour = new Date(item.fechaHora).getHours();
             if (slot === 'MANANA') return hour >= 6 && hour < 12;
@@ -110,12 +124,10 @@ export const HistoryScreen: React.FC = () => {
 
           if (points.length > 0) {
             setLivePoints(points);
-            if (backendAvg !== null) {
-              setLiveAverageBpm(backendAvg);
-            } else {
-              const calculatedAvg = Math.round(points.reduce((a: number, b: number) => a + b, 0) / points.length);
-              setLiveAverageBpm(calculatedAvg);
-            }
+            const calculatedAvg = Math.round(
+              points.reduce((accumulator: number, currentVal: number) => accumulator + currentVal, 0) / points.length
+            );
+            setLiveAverageBpm(calculatedAvg);
             return;
           }
         }

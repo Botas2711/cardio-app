@@ -27,8 +27,8 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
   const { loginUser } = useTelemetry();
   const { showWarning, showError } = useCustomModal();
-  const [emailInput, setEmailInput] = useState<string>('agustin.aguilar@gmail.com');
-  const [passwordInput, setPasswordInput] = useState<string>('12345678');
+  const [emailInput, setEmailInput] = useState<string>('');
+  const [passwordInput, setPasswordInput] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   const handleLoginPress = async () => {

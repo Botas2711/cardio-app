@@ -23,9 +23,9 @@ export interface PatientModel {
   consumoAlcohol: boolean;
   diabetes: boolean;
   antecedentesCv: boolean;
-  usoMedicacion: boolean;
+  usoMedicacion?: boolean;
   hipertension: boolean;
-  tiroides: boolean;
+  tiroides?: boolean;
   acv: boolean;
   frecuenciaMin: number;
   frecuenciaMax: number;

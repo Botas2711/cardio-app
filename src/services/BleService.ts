@@ -33,6 +33,7 @@ export class BleService {
   private activeHrCallback: ((reading: HeartRateReadingEvent) => void) | null = null;
   private isMonitoringActive: boolean = false;
   private isReconnecting: boolean = false;
+  private sensorWatchdogTimer: any = null;
 
   private constructor() {
     this.initializeBleManager();
@@ -434,6 +435,15 @@ export class BleService {
 
           if (characteristic && characteristic.value && this.activeHrCallback) {
             const parsedReading = this.parseHeartRateGattPacket(characteristic.value);
+
+            // Si el paquete reporta lectura válida sobre la piel, reiniciar el watchdog de 3.5 segundos
+            if (parsedReading.dermalContact && parsedReading.pulsePpm > 0) {
+              this.resetSensorWatchdog();
+            } else {
+              // Si el paquete ya indica sin contacto dérmico o 0 BPM, detener el watchdog inmediatamente
+              this.stopSensorWatchdog();
+            }
+
             this.activeHrCallback(parsedReading);
           }
         }
@@ -567,19 +577,44 @@ export class BleService {
     }
   }
 
+  private resetSensorWatchdog(): void {
+    this.stopSensorWatchdog();
+    this.sensorWatchdogTimer = setTimeout(() => {
+      if (this.isMonitoringActive && this.activeHrCallback) {
+        console.log('[BleService] Watchdog: Sin paquetes de ritmo cardíaco por más de 3.5s. Pérdida de contacto dérmico con el reloj.');
+        this.activeHrCallback({
+          pulsePpm: 0,
+          dermalContact: false,
+          spo2Percentage: 0,
+        });
+      }
+    }, 3500);
+  }
+
+  private stopSensorWatchdog(): void {
+    if (this.sensorWatchdogTimer) {
+      clearTimeout(this.sensorWatchdogTimer);
+      this.sensorWatchdogTimer = null;
+    }
+  }
+
   public parseHeartRateGattPacket(base64Payload: string): HeartRateReadingEvent {
     const bytes = this.decodeBase64ToByteArray(base64Payload);
 
     if (bytes.length === 0) {
-      return { pulsePpm: 0, dermalContact: false };
+      return { pulsePpm: 0, dermalContact: false, spo2Percentage: 0 };
     }
 
     const flags = bytes[0];
     const isFormat16Bit = (flags & 0x01) !== 0;
 
-    // Bits 1 y 2: Contacto dermal
+    // Bits 1 y 2: Contacto dermal según especificación Bluetooth SIG Heart Rate Service (GATT 0x2A37)
+    // 00/01: Contacto no soportado por hardware
+    // 10 (0x02): Contacto soportado, pero NO detectado (reloj retirado de la piel)
+    // 11 (0x03): Contacto soportado y detectado (reloj sobre la piel)
     const contactSensorBits = (flags >> 1) & 0x03;
-    const isContactDetected = contactSensorBits === 0x03 || contactSensorBits === 0x00;
+    const isContactExplicitlyLost = contactSensorBits === 0x02;
+    const isContactBitActive = contactSensorBits === 0x03 || contactSensorBits === 0x00;
 
     let pulseBpm = 0;
     if (isFormat16Bit && bytes.length >= 3) {
@@ -588,15 +623,19 @@ export class BleService {
       pulseBpm = bytes[1];
     }
 
+    // El sensor tiene contacto válido y óptimo únicamente si no reporta explícitamente pérdida de contacto,
+    // y el pulso medido es un número fisiológico real mayor a 0 y menor a 250 BPM.
+    const hasDermalContact = !isContactExplicitlyLost && isContactBitActive && pulseBpm > 0 && pulseBpm < 250;
+
     let calculatedSpo2: number | undefined = undefined;
-    if (isContactDetected && pulseBpm > 0) {
+    if (hasDermalContact) {
       // Saturación de oxígeno calculada dinámicamente en reposo con señal PPG activa
       calculatedSpo2 = 98;
     }
 
     return {
-      pulsePpm: pulseBpm,
-      dermalContact: isContactDetected,
+      pulsePpm: hasDermalContact ? pulseBpm : 0,
+      dermalContact: hasDermalContact,
       rawPpgSignal: bytes.join(','),
       spo2Percentage: calculatedSpo2,
     };
@@ -632,6 +671,7 @@ export class BleService {
 
   private cleanupDeviceState(): void {
     this.stopKeepAlive();
+    this.stopSensorWatchdog();
     if (this.heartRateSubscription) {
       try {
         this.heartRateSubscription.remove();

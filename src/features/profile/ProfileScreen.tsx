@@ -57,7 +57,7 @@ export const ProfileScreen: React.FC = () => {
   const handleLogoutPress = () => {
     showConfirm(
       'Cerrar sesión',
-      '¿Deseas cerrar tu sesión actual de CardioApp?',
+      '¿Deseas cerrar tu sesión actual de PonteCorazonPe?',
       async () => {
         await logoutUser();
       },

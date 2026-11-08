@@ -42,6 +42,8 @@ interface TelemetryContextType {
   currentHeartRate: number;
   currentSpo2: number;
   currentRiskPercentage: number;
+  currentRiskLevel: string;
+  currentShapExplanation: Record<string, any> | null;
   recentAlertsList: ClinicalAlertModel[];
   allAlertsList: ClinicalAlertModel[];
   isAuthenticated: boolean;
@@ -72,28 +74,26 @@ interface TelemetryContextType {
 }
 
 const INITIAL_PATIENT: PatientModel = {
-  idPaciente: 3,
-  idUsuario: 9,
-  correo: 'agustin.aguilar@gmail.com',
-  dni: '14567892',
-  nombres: 'Agustín',
+  idPaciente: 1,
+  idUsuario: 2,
+  correo: 'botas2711@gmail.com',
+  dni: '72849102',
+  nombres: 'Botas',
   apellidos: 'Aguilar',
-  fullName: 'Agustín Aguilar',
-  edad: 58,
+  fullName: 'Botas Aguilar',
+  edad: 44,
   location: 'Lima',
   genero: 'MASCULINO',
-  pesoKg: 82.0,
-  tallaCm: 162,
-  imc: 31.2,
-  bodyMassCategory: 'Obesidad',
-  obesidad: true,
+  pesoKg: 78.0,
+  tallaCm: 172,
+  imc: 26.4,
+  bodyMassCategory: 'Sobrepeso',
+  obesidad: false,
   tabaquismo: false,
   consumoAlcohol: false,
-  diabetes: true,
-  antecedentesCv: true,
-  usoMedicacion: false,
+  diabetes: false,
+  antecedentesCv: false,
   hipertension: false,
-  tiroides: false,
   acv: false,
   frecuenciaMin: 60,
   frecuenciaMax: 100,
@@ -150,6 +150,8 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [currentHeartRate, setCurrentHeartRate] = useState<number>(0);
   const [currentSpo2, setCurrentSpo2] = useState<number>(0);
   const [currentRiskPercentage, setCurrentRiskPercentage] = useState<number>(0);
+  const [currentRiskLevel, setCurrentRiskLevel] = useState<string>('NORMAL');
+  const [currentShapExplanation, setCurrentShapExplanation] = useState<Record<string, any> | null>(null);
   const [allAlertsList, setAllAlertsList] = useState<ClinicalAlertModel[]>(INITIAL_ALERTS);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
@@ -160,7 +162,11 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [isRealDeviceConnected, setIsRealDeviceConnected] = useState<boolean>(false);
   const [isBluetoothOn, setIsBluetoothOn] = useState<boolean>(true);
   const lastIngestTimestampRef = useRef<number>(0);
+  const isIngestInFlightRef = useRef<boolean>(false);
+  const lastAnomalyIngestTimestampRef = useRef<number>(0);
   const patientProfileRef = useRef<PatientModel>(patientProfile);
+  const sensorContactWatchdogRef = useRef<any>(null);
+  const isAlertSoundActiveRef = useRef<boolean>(false);
   const bleService = BleService.getInstance();
 
   // Escuchar y sincronizar en vivo el estado del adaptador Bluetooth en el sistema operativo
@@ -252,6 +258,30 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
     try {
       if (patientProfile.idPaciente) {
+        // Consultar telemetría en vivo con inferencia FastAPI y SHAP
+        try {
+          const liveData = await getLiveTelemetryApi(patientProfile.idPaciente);
+          if (liveData) {
+            if (liveData.pulsoPpm && liveData.pulsoPpm > 0) {
+              setCurrentHeartRate(liveData.pulsoPpm);
+            }
+            if (liveData.nivelRiesgo) {
+              setCurrentRiskLevel(liveData.nivelRiesgo);
+            }
+            if (liveData.scoreRiesgo !== undefined && liveData.scoreRiesgo !== null) {
+              setCurrentRiskPercentage(Math.round(Number(liveData.scoreRiesgo) * 100));
+            }
+            if (liveData.explicacionShap) {
+              try {
+                const parsed = typeof liveData.explicacionShap === 'string'
+                  ? JSON.parse(liveData.explicacionShap)
+                  : liveData.explicacionShap;
+                setCurrentShapExplanation(parsed);
+              } catch (e) {}
+            }
+          }
+        } catch {}
+
         // Consultar alertas del paciente y mapearlas
         const alertsData = await getPatientAlertsApi(patientProfile.idPaciente);
         if (Array.isArray(alertsData) && alertsData.length > 0) {
@@ -276,8 +306,8 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const loginUser = async (email?: string, password?: string): Promise<boolean> => {
     setIsLoading(true);
-    const targetEmail = (email || 'agustin.aguilar@gmail.com').trim().toLowerCase();
-    const targetPassword = password || '12345678';
+    const targetEmail = (email || '').trim().toLowerCase();
+    const targetPassword = password || '';
 
     // Si se inicia sesión con una cuenta diferente a la previa, limpiar almacenamiento local
     try {
@@ -593,6 +623,10 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       const result = await bleService.connectToDevice(device.id, () => {
         console.log('[Telemetry BLE] Desconexión detectada.');
+        if (sensorContactWatchdogRef.current) {
+          clearTimeout(sensorContactWatchdogRef.current);
+          sensorContactWatchdogRef.current = null;
+        }
         setDeviceStatus((prev) => ({
           ...prev,
           connectionState: 'DISCONNECTED',
@@ -602,6 +636,10 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         setIsRealDeviceConnected(false);
         setCurrentHeartRate(0);
         setCurrentSpo2(0);
+        setCurrentRiskLevel('NORMAL');
+        setCurrentRiskPercentage(0);
+        setCurrentShapExplanation(null);
+        isAlertSoundActiveRef.current = false;
 
         // Notificar inmediatamente al backend para que el portal web actualice a "Desconectado" en tiempo real
         const targetPatientId = patientProfileRef.current?.idPaciente || 3;
@@ -613,42 +651,73 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         deviceName: result.deviceName || device.name,
         connectionState: 'CONNECTED',
         batteryPercentage: result.batteryPercentage || 100,
-        isSensorOptimal: true,
+        isSensorOptimal: currentHeartRate > 0,
         signalStrength: 'Fuerte',
         deviceId: device.id,
         isRealDevice: true,
       });
       setIsRealDeviceConnected(true);
 
-      // Reportar inmediatamente al backend que el dispositivo inteligente se ha conectado
-      const initialPulse = currentHeartRate > 0 ? currentHeartRate : 76;
-      sendTelemetryReadingApi(
-        patientProfile.idPaciente || 3,
-        initialPulse,
-        true,
-        device.name || result.deviceName || 'Huawei Band',
-        result.batteryPercentage || 100,
-        currentSpo2 > 0 ? currentSpo2 : 98
-      )
-        .then(() => {
-          console.log('[Telemetry BLE] Conexión inicial reportada a Spring Boot.');
-          setIsBackendConnected(true);
-        })
-        .catch((err) => console.log('Aviso enviando reporte de conexión inicial:', err));
+      // Reportar al backend que el dispositivo inteligente se ha conectado si ya hay pulso registrado
+      if (currentHeartRate > 0) {
+        sendTelemetryReadingApi(
+          patientProfile.idPaciente || 3,
+          currentHeartRate,
+          true,
+          device.name || result.deviceName || 'Smartwatch',
+          result.batteryPercentage || 100,
+          currentSpo2 > 0 ? currentSpo2 : 98
+        )
+          .then(() => {
+            console.log('[Telemetry BLE] Conexión inicial reportada a Spring Boot.');
+            setIsBackendConnected(true);
+          })
+          .catch((err) => console.log('Aviso enviando reporte de conexión inicial:', err));
+      }
 
       // Iniciar monitor de ritmo cardíaco continuo vía GATT
       await bleService.monitorHeartRate((reading: HeartRateReadingEvent) => {
-        if (reading.pulsePpm > 0) {
+        const hasValidContact = reading.dermalContact && reading.pulsePpm > 0;
+
+        if (sensorContactWatchdogRef.current) {
+          clearTimeout(sensorContactWatchdogRef.current);
+          sensorContactWatchdogRef.current = null;
+        }
+
+        if (hasValidContact) {
           setCurrentHeartRate(reading.pulsePpm);
+
+          if (reading.spo2Percentage && reading.spo2Percentage > 0) {
+            setCurrentSpo2(reading.spo2Percentage);
+          }
+
+          setDeviceStatus((prev) => ({
+            ...prev,
+            isSensorOptimal: true,
+            connectionState: 'CONNECTED',
+          }));
+
+          // Watchdog: si pasan 3.5 segundos sin ningún paquete GATT, el sensor se retiró de la piel
+          sensorContactWatchdogRef.current = setTimeout(() => {
+            console.log('[Telemetry BLE Context] Watchdog activado: Sensor retirado de la piel.');
+            setCurrentHeartRate(0);
+            setCurrentSpo2(0);
+            setDeviceStatus((prev) => ({
+              ...prev,
+              isSensorOptimal: false,
+              connectionState: 'SENSOR_ERROR',
+            }));
+          }, 3500);
+        } else {
+          setCurrentHeartRate(0);
+          setCurrentSpo2(0);
+
+          setDeviceStatus((prev) => ({
+            ...prev,
+            isSensorOptimal: false,
+            connectionState: 'SENSOR_ERROR',
+          }));
         }
-        if (reading.spo2Percentage && reading.spo2Percentage > 0) {
-          setCurrentSpo2(reading.spo2Percentage);
-        }
-        setDeviceStatus((prev) => ({
-          ...prev,
-          isSensorOptimal: reading.dermalContact,
-          connectionState: reading.dermalContact ? 'CONNECTED' : 'SENSOR_ERROR',
-        }));
 
         const now = Date.now();
         const activeProfile = patientProfileRef.current;
@@ -656,13 +725,20 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         const maxThresh = activeProfile.frecuenciaMax ?? 100;
         const esAnomalo = reading.pulsePpm > 0 && (reading.pulsePpm < minThresh || reading.pulsePpm > maxThresh);
 
-        // Emitir sonido y vibración solo ante pico o anomalía crítica según umbrales clínicos del paciente
+        // Emitir sonido y vibración solo UNA VEZ al inicio del episodio crítico (evita bucles repetitivos)
         if (esAnomalo) {
-          playCriticalAlertSound(activeProfile.notificationsEnabled);
+          if (!isAlertSoundActiveRef.current) {
+            playCriticalAlertSound(activeProfile.notificationsEnabled);
+            isAlertSoundActiveRef.current = true;
+          }
+        } else if (currentRiskLevel !== 'CRITICO' && currentRiskPercentage < 75) {
+          // Rearma el disparador solo cuando el pulso y el modelo de riesgo están en rangos normales
+          isAlertSoundActiveRef.current = false;
         }
 
         const tiempoTranscurrido = now - lastIngestTimestampRef.current;
-        const targetPatientId = patientProfile.idPaciente || 3;
+        const tiempoDesdeUltimoAnomalo = now - lastAnomalyIngestTimestampRef.current;
+        const targetPatientId = patientProfile.idPaciente || 1;
         const currentSpo2Val =
           reading.spo2Percentage && reading.spo2Percentage > 0
             ? reading.spo2Percentage
@@ -670,9 +746,19 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
             ? currentSpo2
             : undefined;
 
-        // Ingestar al backend de Spring Boot cada 3 segundos si el pulso está activo o inmediatamente ante cambio de ritmo
-        if (reading.pulsePpm > 0 && (tiempoTranscurrido >= 3000 || esAnomalo)) {
+        // Ingestar al backend de Spring Boot: cada 3 segundos si el ritmo es normal, o espaciado al menos 2.5s si es anómalo y sin peticiones concurrentes en vuelo (evita duplicar alertas por ráfagas BLE)
+        const debeIngestar =
+          reading.pulsePpm > 0 &&
+          !isIngestInFlightRef.current &&
+          (tiempoTranscurrido >= 3000 || (esAnomalo && tiempoDesdeUltimoAnomalo >= 2500));
+
+        if (debeIngestar) {
+          isIngestInFlightRef.current = true;
           lastIngestTimestampRef.current = now;
+          if (esAnomalo) {
+            lastAnomalyIngestTimestampRef.current = now;
+          }
+
           sendTelemetryReadingApi(
             targetPatientId,
             reading.pulsePpm,
@@ -684,12 +770,46 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
             .then((ingestRes) => {
               console.log(`[Telemetry Ingest] -> PPM: ${reading.pulsePpm} | SpO2: ${currentSpo2Val}% | Guardado en PostgreSQL`);
               setIsBackendConnected(true);
+              let detectedRiskPct = 0;
+              if (ingestRes?.nivelRiesgo) {
+                setCurrentRiskLevel(ingestRes.nivelRiesgo);
+              }
               if (ingestRes?.scoreRiesgo !== undefined && ingestRes?.scoreRiesgo !== null) {
-                const riskPct = Math.round(Number(ingestRes.scoreRiesgo) * 100);
-                setCurrentRiskPercentage(riskPct);
+                detectedRiskPct = Math.round(Number(ingestRes.scoreRiesgo) * 100);
+                setCurrentRiskPercentage(detectedRiskPct);
+              }
+              if (ingestRes?.explicacionShap) {
+                try {
+                  const parsed = typeof ingestRes.explicacionShap === 'string'
+                    ? JSON.parse(ingestRes.explicacionShap)
+                    : ingestRes.explicacionShap;
+                  setCurrentShapExplanation(parsed);
+                } catch (e) {}
+              }
+
+              // El sonido de alerta también se dispara si el modelo Voting Ensemble detecta riesgo crítico
+              const isModelCritical = ingestRes?.nivelRiesgo === 'CRITICO' || detectedRiskPct >= 75;
+              if (isModelCritical || esAnomalo) {
+                if (!isAlertSoundActiveRef.current) {
+                  playCriticalAlertSound(activeProfile.notificationsEnabled);
+                  isAlertSoundActiveRef.current = true;
+                }
+                // Sincronizar de inmediato la lista de alertas para reflejarla en la pestaña Alertas
+                getPatientAlertsApi(targetPatientId)
+                  .then((alerts) => {
+                    if (Array.isArray(alerts) && alerts.length > 0) {
+                      setAllAlertsList(alerts.map(mapBackendAlertToClinicalAlert));
+                    }
+                  })
+                  .catch(() => {});
+              } else {
+                isAlertSoundActiveRef.current = false;
               }
             })
-            .catch((ingestErr) => console.log('Error streaming telemetría BLE al backend:', ingestErr));
+            .catch((ingestErr) => console.log('Error streaming telemetría BLE al backend:', ingestErr))
+            .finally(() => {
+              isIngestInFlightRef.current = false;
+            });
         }
       });
 
@@ -712,6 +832,10 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const disconnectDevice = async (): Promise<void> => {
+    if (sensorContactWatchdogRef.current) {
+      clearTimeout(sensorContactWatchdogRef.current);
+      sensorContactWatchdogRef.current = null;
+    }
     try {
       await bleService.disconnectCurrentDevice();
     } catch {
@@ -726,6 +850,10 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     setIsRealDeviceConnected(false);
     setCurrentHeartRate(0);
     setCurrentSpo2(0);
+    setCurrentRiskLevel('NORMAL');
+    setCurrentRiskPercentage(0);
+    setCurrentShapExplanation(null);
+    isAlertSoundActiveRef.current = false;
 
     // Notificar inmediatamente al backend para que el frontend web cambie a "Desconectado" al instante
     const targetPatientId = patientProfileRef.current?.idPaciente || 3;
@@ -782,20 +910,67 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     dermalContact: boolean = true
   ): Promise<{ success: boolean; data?: any; message?: string }> => {
     const pulseValue = bpm || currentHeartRate || 76;
+    const deviceNameToSend =
+      deviceStatus.deviceName &&
+      deviceStatus.deviceName.trim().length > 0 &&
+      deviceStatus.deviceName !== 'Desconectado'
+        ? deviceStatus.deviceName
+        : 'Huawei Band (Simulación)';
+    const batteryToSend =
+      deviceStatus.batteryPercentage && deviceStatus.batteryPercentage > 0
+        ? deviceStatus.batteryPercentage
+        : 95;
+    const spo2ToSend = currentSpo2 && currentSpo2 > 0 ? currentSpo2 : 98;
+
     try {
+      const targetPatientId = patientProfile.idPaciente || 1;
       const result = await sendTelemetryReadingApi(
-        patientProfile.idPaciente,
+        targetPatientId,
         pulseValue,
         dermalContact,
-        deviceStatus.deviceName,
-        deviceStatus.batteryPercentage,
-        currentSpo2 || 98
+        deviceNameToSend,
+        batteryToSend,
+        spo2ToSend
       );
+
       setCurrentHeartRate(pulseValue);
+      if (currentSpo2 <= 0) {
+        setCurrentSpo2(spo2ToSend);
+      }
       setIsBackendConnected(true);
 
+      if (result?.nivelRiesgo) {
+        setCurrentRiskLevel(result.nivelRiesgo);
+      }
+      if (result?.scoreRiesgo !== undefined && result?.scoreRiesgo !== null) {
+        setCurrentRiskPercentage(Math.round(Number(result.scoreRiesgo) * 100));
+      }
+      if (result?.explicacionShap) {
+        try {
+          const parsed = typeof result.explicacionShap === 'string'
+            ? JSON.parse(result.explicacionShap)
+            : result.explicacionShap;
+          setCurrentShapExplanation(parsed);
+        } catch (e) {}
+      }
+
+      // Reproducir sonido si la lectura es crítica (por pulso o por modelo Voting Ensemble)
+      const minThresh = patientProfile.frecuenciaMin ?? 60;
+      const maxThresh = patientProfile.frecuenciaMax ?? 100;
+      const isCriticalModel = result?.nivelRiesgo === 'CRITICO' || (result?.scoreRiesgo && Number(result.scoreRiesgo) >= 0.75);
+      const isCriticalPulse = pulseValue >= 135 || pulseValue > maxThresh || pulseValue < minThresh;
+
+      if (isCriticalModel || isCriticalPulse) {
+        if (!isAlertSoundActiveRef.current) {
+          playCriticalAlertSound(patientProfile.notificationsEnabled);
+          isAlertSoundActiveRef.current = true;
+        }
+      } else {
+        isAlertSoundActiveRef.current = false;
+      }
+
       // Sincronizar alertas si el backend generó una alerta clínica inmediata
-      const alerts = await getPatientAlertsApi(patientProfile.idPaciente);
+      const alerts = await getPatientAlertsApi(targetPatientId);
       if (Array.isArray(alerts) && alerts.length > 0) {
         const mappedAlerts: ClinicalAlertModel[] = alerts.map(mapBackendAlertToClinicalAlert);
         setAllAlertsList(mappedAlerts);
@@ -841,7 +1016,7 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // Enviar al backend para persistencia en base de datos
     try {
-      const targetPatientId = patientProfile.idPaciente || 3;
+      const targetPatientId = patientProfile.idPaciente || 1;
       await sendTelemetryReadingApi(
         targetPatientId,
         targetBpm,
@@ -866,6 +1041,8 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         currentHeartRate,
         currentSpo2,
         currentRiskPercentage,
+        currentRiskLevel,
+        currentShapExplanation,
         recentAlertsList,
         allAlertsList,
         isAuthenticated,

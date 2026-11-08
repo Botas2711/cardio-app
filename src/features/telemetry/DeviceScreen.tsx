@@ -32,6 +32,17 @@ export const DeviceScreen: React.FC = () => {
   const { showConfirm, showWarning } = useCustomModal();
   const [isCheckingBluetooth, setIsCheckingBluetooth] = useState<boolean>(false);
 
+  // Validación de contacto óptimo y detección de ausencia de pulso (0 BPM o señal débil)
+  const isSensorOptimalContact =
+    deviceStatus.connectionState === 'CONNECTED' &&
+    currentHeartRate > 0 &&
+    deviceStatus.isSensorOptimal;
+
+  const isSensorErrorDetected =
+    deviceStatus.connectionState === 'SENSOR_ERROR' ||
+    (deviceStatus.connectionState === 'CONNECTED' &&
+      (!deviceStatus.isSensorOptimal || currentHeartRate === 0));
+
   const handleUnpairDevicePress = () => {
     showConfirm(
       'Desvincular dispositivo',
@@ -148,14 +159,14 @@ export const DeviceScreen: React.FC = () => {
         )}
 
         {/* Estado 2: Conectado Óptimo */}
-        {deviceStatus.connectionState === 'CONNECTED' && (
+        {isSensorOptimalContact && (
           <View>
             {/* Tarjeta del dispositivo */}
             <View style={styles.deviceCard}>
               <View style={styles.pinkWatchBadge}>
                 <Ionicons name="watch-outline" size={32} color={AppTheme.colors.primary} />
               </View>
-              <Text style={styles.deviceCardTitle}>{deviceStatus.deviceName}</Text>
+              <Text style={styles.deviceCardTitle}>{deviceStatus.deviceName || 'Smartwatch'}</Text>
               <Text style={styles.deviceCardSubtitle}>
                 {isRealDeviceConnected
                   ? 'Conexión Bluetooth GATT en vivo con reloj'
@@ -217,15 +228,15 @@ export const DeviceScreen: React.FC = () => {
           </View>
         )}
 
-        {/* Estado 3: Error de sensor / Sin contacto */}
-        {deviceStatus.connectionState === 'SENSOR_ERROR' && (
+        {/* Estado 3: Error de sensor / Sin contacto (0 BPM o sensor sin contacto dérmico) */}
+        {isSensorErrorDetected && (
           <View>
             {/* Tarjeta del dispositivo conectado */}
             <View style={styles.deviceCard}>
               <View style={styles.pinkWatchBadge}>
                 <Ionicons name="watch-outline" size={32} color={AppTheme.colors.primary} />
               </View>
-              <Text style={styles.deviceCardTitle}>{deviceStatus.deviceName}</Text>
+              <Text style={styles.deviceCardTitle}>{deviceStatus.deviceName || 'Smartwatch'}</Text>
               <Text style={styles.deviceCardSubtitle}>Conectado y listo para monitorear actividad.</Text>
 
               <View style={styles.deviceStatusBadgesRow}>

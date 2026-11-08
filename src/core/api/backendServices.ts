@@ -71,8 +71,16 @@ export const getResumen24hApi = async (idPaciente: number): Promise<any> => {
   return requestApi<any>(`/api/telemetria/paciente/${idPaciente}/resumen-24h`, 'GET');
 };
 
-export const getBlockTelemetryApi = async (idPaciente: number, bloque: string): Promise<any> => {
-  return requestApi<any>(`/api/telemetria/paciente/${idPaciente}/bloque-horario?bloque=${encodeURIComponent(bloque)}`, 'GET');
+export const getBlockTelemetryApi = async (
+  idPaciente: number,
+  bloque: string,
+  fecha?: string
+): Promise<any> => {
+  const queryFecha = fecha ? `&fecha=${encodeURIComponent(fecha)}` : '';
+  return requestApi<any>(
+    `/api/telemetria/paciente/${idPaciente}/bloque-horario?bloque=${encodeURIComponent(bloque)}${queryFecha}`,
+    'GET'
+  );
 };
 
 export const getPatientAlertsApi = async (idPaciente: number): Promise<any[]> => {

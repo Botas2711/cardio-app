@@ -6,12 +6,13 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { CompositeNavigationProp } from '@react-navigation/native';
-import { Ionicons, MaterialCommunityIcons, FontAwesome5 } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { RootStackParamList, MainTabParamList } from '../../core/navigation/types';
 import { AppTheme } from '../../core/theme';
 import { BrandHeader } from '../../components/BrandHeader';
@@ -31,26 +32,20 @@ export const HomeScreen: React.FC = () => {
     currentHeartRate,
     currentSpo2,
     currentRiskPercentage,
+    currentRiskLevel,
     deviceStatus,
     syncTelemetryWithBackend,
-    simulateCriticalRiskSpike,
+    sendTelemetrySample,
   } = useTelemetry();
   const { showError } = useCustomModal();
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isInferring, setIsInferring] = useState<boolean>(false);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
     await syncTelemetryWithBackend();
     setIsRefreshing(false);
-  };
-
-  const handleSimulateSpikePress = async () => {
-    await simulateCriticalRiskSpike(148);
-    showError(
-      'RIESGO DETECTADO',
-      'Lectura: 148 PPM\n\nEl modelo predictivo Voting Ensemble clasificó un riesgo cardiovascular crítico por taquicardia severa.\n\nRecomendación: Toma agua y descansa unos minutos.'
-    );
   };
 
   const handleAlertsHistoryPress = () => {
@@ -61,9 +56,78 @@ export const HomeScreen: React.FC = () => {
     navigation.navigate('HistoryTab');
   };
 
-  const handleDeviceTabPress = () => {
-    navigation.navigate('DeviceTab');
+  // Simulación de alerta anómala crítica (145 BPM) con inferencia AI, sonido, registro en base de datos y envío de auxilio Green API
+  const handleSimulateCriticalAlert = async () => {
+    setIsInferring(true);
+    try {
+      // 1. Transmitir bioseñal de 145 BPM al microservicio Spring Boot + FastAPI
+      const res = await sendTelemetrySample(145, true);
+      setIsInferring(false);
+
+      if (res.success && res.data) {
+        showError(
+          'ALERTA CLÍNICA EMITIDA (145 BPM)',
+          'El modelo Voting Ensemble y el umbral de frecuencia cardíaca detectaron un episodio crítico (145 BPM).\n\nSe ha registrado la alerta clínica en la base de datos y despachado el mensaje de auxilio vía WhatsApp al contacto familiar de emergencia.'
+        );
+      } else {
+        showError(
+          'Aviso de Alerta',
+          res.message || 'No se pudo comunicar con el servidor para registrar la alerta.'
+        );
+      }
+    } catch (err: any) {
+      setIsInferring(false);
+      showError('Error en Alerta', err?.message || 'Error al comunicarse con el servidor.');
+    }
   };
+
+  // Verificación de conexión o telemetría activa (incluye simulación clínica de 145 BPM)
+  const isTelemetryActive =
+    (deviceStatus.connectionState === 'CONNECTED' && currentHeartRate > 0) || currentHeartRate > 0;
+
+  // Cálculo de estado y visualización según si el smartwatch o la señal está activa
+  const isCritical =
+    isTelemetryActive && (currentRiskLevel === 'CRITICO' || currentRiskPercentage >= 75 || currentHeartRate >= 135);
+  const isModerate =
+    isTelemetryActive && !isCritical && (currentRiskLevel === 'MODERADO' || currentRiskPercentage >= 50);
+
+  const riskStatusText = !isTelemetryActive
+    ? '--'
+    : isCritical
+    ? 'CRÍTICO'
+    : isModerate
+    ? 'MODERADO'
+    : 'ESTABLE';
+
+  const riskBadgeColor = !isTelemetryActive
+    ? '#94A3B8'
+    : isCritical
+    ? '#DC2626'
+    : isModerate
+    ? '#D97706'
+    : '#16A34A';
+
+  const riskProgressColor = !isTelemetryActive
+    ? '#94A3B8'
+    : isCritical
+    ? '#DC2626'
+    : isModerate
+    ? '#D97706'
+    : '#16A34A';
+
+  const riskPercentageDisplay = isTelemetryActive ? `${currentRiskPercentage}%` : '--';
+
+  const riskEvaluationSummary = !isTelemetryActive
+    ? 'Sin smartwatch conectado. Vincula tu dispositivo para monitorear bioseñales en tiempo real.'
+    : isCritical
+    ? 'Alerta médica: Inferencia Voting Ensemble detectó riesgo cardiovascular elevado.'
+    : isModerate
+    ? 'Atención: Inferencia detectó riesgo moderado. Mantenga reposo preventivo.'
+    : 'Condición hemodinámica estable calculada por el modelo predictivo de IA.';
+
+  const riskBarWidth = isTelemetryActive
+    ? `${Math.min(100, Math.max(0, currentRiskPercentage))}%`
+    : '0%';
 
   return (
     <View style={styles.screenContainer}>
@@ -84,69 +148,55 @@ export const HomeScreen: React.FC = () => {
         {/* Saludo al paciente */}
         <Text style={styles.greetingText}>¡Hola, {patientProfile.fullName || 'Usuario'}!</Text>
 
-        {/* Tarjeta Nivel de Riesgo Actual */}
+        {/* Tarjeta Nivel de Riesgo Cardiovascular */}
         <View style={styles.card}>
           <View style={styles.riskCardHeader}>
             <Text style={styles.cardHeaderTitle}>Nivel de Riesgo Cardiovascular</Text>
-            <View
-              style={[
-                styles.riskStatusBadge,
-                {
-                  backgroundColor:
-                    currentRiskPercentage > 0
-                      ? currentRiskPercentage >= 50
-                        ? AppTheme.colors.alert
-                        : '#65A30D'
-                      : '#94A3B8',
-                },
-              ]}
-            >
-              <Text style={styles.riskStatusBadgeText}>
-                {currentRiskPercentage > 0
-                  ? currentRiskPercentage >= 50
-                    ? 'Elevado'
-                    : 'Bajo'
-                  : 'Sin evaluar'}
-              </Text>
+            <View style={[styles.riskStatusBadge, { backgroundColor: riskBadgeColor }]}>
+              <Text style={styles.riskStatusBadgeText}>{riskStatusText}</Text>
             </View>
           </View>
 
           <View style={styles.riskPercentageRow}>
-            <Text style={styles.riskPercentageNumber}>
-              {currentRiskPercentage > 0 ? `${currentRiskPercentage}%` : '--%'}
+            <Text style={[styles.riskPercentageNumber, { color: riskProgressColor }]}>
+              {riskPercentageDisplay}
             </Text>
-            <Text style={styles.riskLastUpdatedText}>
-              {currentRiskPercentage > 0
-                ? 'Evaluación predictiva activa con IA'
-                : 'Conecta tu smartwatch para calcular tu riesgo'}
-            </Text>
+            <Text style={styles.riskLastUpdatedText}>{riskEvaluationSummary}</Text>
           </View>
 
           {/* Barra de progreso de riesgo */}
           <View style={styles.progressBarTrack}>
-            <View style={[styles.progressBarFill, { width: `${currentRiskPercentage}%` }]} />
+            <View
+              style={[
+                styles.progressBarFill,
+                {
+                  width: riskBarWidth,
+                  backgroundColor: riskProgressColor,
+                },
+              ]}
+            />
           </View>
 
           {/* Escalas 0% a 100% */}
           <View style={styles.progressScaleLabels}>
-            <Text style={styles.scaleText}>0%</Text>
-            <Text style={styles.scaleText}>25%</Text>
-            <Text style={styles.scaleText}>50%</Text>
-            <Text style={styles.scaleText}>75%</Text>
+            <Text style={styles.scaleText}>0% Normal</Text>
+            <Text style={styles.scaleText}>50% Moderado</Text>
+            <Text style={styles.scaleText}>75% Crítico</Text>
             <Text style={styles.scaleText}>100%</Text>
           </View>
 
-          {/* Botón Ver más de riesgo */}
+          {/* Botón único: Ver más (conduce a las alertas clínicas) */}
           <TouchableOpacity
-            style={styles.primaryActionButton}
+            style={styles.singleActionButton}
             onPress={handleAlertsHistoryPress}
             activeOpacity={0.85}
           >
-            <Text style={styles.primaryActionButtonText}>Ver alertas clínicas</Text>
+            <Text style={styles.singleActionButtonText}>Ver más</Text>
+            <Ionicons name="chevron-forward" size={16} color="#FFFFFF" style={{ marginLeft: 6 }} />
           </TouchableOpacity>
         </View>
 
-        {/* Fila de 3 Métricas Clave (Solo informativas en tiempo real, sin redirección) */}
+        {/* Fila de 3 Métricas Clave */}
         <View style={styles.metricsContainer}>
           {/* Métrica 1: FC */}
           <View style={styles.metricItem}>
@@ -167,7 +217,7 @@ export const HomeScreen: React.FC = () => {
             <Text style={styles.metricValue}>
               {currentSpo2 > 0 ? `${currentSpo2}%` : '--'}
             </Text>
-            <Text style={styles.metricLabel}>SpO₂ Oxígeno</Text>
+            <Text style={styles.metricLabel}>SpO2</Text>
           </View>
 
           {/* Métrica 3: Dispositivo */}
@@ -193,25 +243,6 @@ export const HomeScreen: React.FC = () => {
             </Text>
           </View>
         </View>
-
-        {/* Banner interactivo: Guía de transmisión si el reloj está conectado pero esperando datos */}
-        {deviceStatus.connectionState === 'CONNECTED' && currentHeartRate === 0 && (
-          <View style={styles.waitingBroadcastBanner}>
-            <View style={styles.waitingBroadcastIconBadge}>
-              <Ionicons name="pulse" size={20} color="#D97706" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.waitingBroadcastTitle}>Esperando transmisión de bioseñales</Text>
-              <Text style={styles.waitingBroadcastText}>
-                Tu reloj está conectado. En tu Huawei Band activa{' '}
-                <Text style={{ fontWeight: '700', color: '#B45309' }}>
-                  Ajustes ➔ Frecuencia cardíaca ➔ Transmitir datos
-                </Text>{' '}
-                (o inicia un entrenamiento) para ver tus PPM y SpO₂ en tiempo real.
-              </Text>
-            </View>
-          </View>
-        )}
 
         {/* Tarjeta Frecuencia Cardíaca Reciente */}
         <View style={styles.card}>
@@ -240,10 +271,15 @@ export const HomeScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* Gráfico de curva SVG o estado sin lecturas */}
+          {/* Gráfico de curva SVG */}
           {currentHeartRate > 0 ? (
             <HeartRateChart
-              dataPoints={[currentHeartRate - 2, currentHeartRate, currentHeartRate + 1, currentHeartRate]}
+              dataPoints={[
+                Math.max(40, currentHeartRate - 2),
+                currentHeartRate,
+                currentHeartRate + 1,
+                currentHeartRate,
+              ]}
               height={120}
             />
           ) : (
@@ -256,7 +292,7 @@ export const HomeScreen: React.FC = () => {
             </View>
           )}
 
-          {/* Píldora de estado de reposo */}
+          {/* Estado de conexión */}
           <View style={styles.statusPillContainer}>
             <View
               style={[
@@ -279,27 +315,34 @@ export const HomeScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Tarjeta de Prueba: Simulación de Pico Predictivo de Riesgo */}
-        <View style={styles.simulationCard}>
-          <View style={styles.simulationHeaderRow}>
-            <View style={styles.simulationIconBadge}>
-              <Ionicons name="flash" size={20} color="#DC2626" />
+        {/* Panel de Simulación de Alerta (Botón Único de Prueba 145 BPM) */}
+        <View style={styles.realTestCard}>
+          <View style={styles.realTestHeaderRow}>
+            <View style={styles.realTestIconBadge}>
+              <Ionicons name="warning" size={20} color="#DC2626" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.simulationTitle}>Modo de Prueba de Alerta</Text>
-              <Text style={styles.simulationSubtitle}>
-                Simula un pico cardíaco (148 BPM) para comprobar el sonido, vibración y la notificación del modelo predictivo.
+              <Text style={styles.realTestTitle}>Simulación de Alerta Clínica</Text>
+              <Text style={styles.realTestSubtitle}>
+                Prueba el protocolo de emergencia cardiovascular: emite sonido acústico, genera alerta en base de datos y despacha WhatsApp de auxilio.
               </Text>
             </View>
           </View>
 
           <TouchableOpacity
-            style={styles.simulateSpikeButton}
-            onPress={handleSimulateSpikePress}
+            style={[styles.testInferenceButtonCritical, isInferring && { opacity: 0.6 }]}
+            onPress={handleSimulateCriticalAlert}
+            disabled={isInferring}
             activeOpacity={0.85}
           >
-            <Ionicons name="warning-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={styles.simulateSpikeButtonText}>Simular pico de riesgo (148 BPM)</Text>
+            {isInferring ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <Ionicons name="alert-circle" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                <Text style={styles.testInferenceButtonCriticalText}>Simular alerta (145 BPM)</Text>
+              </>
+            )}
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -342,19 +385,19 @@ const styles = StyleSheet.create({
   },
   cardHeaderTitle: {
     fontSize: 15,
-    fontWeight: '600',
-    color: '#475569',
+    fontWeight: '700',
+    color: '#334155',
   },
   riskStatusBadge: {
-    backgroundColor: '#65A30D',
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: AppTheme.borderRadius.full,
   },
   riskStatusBadgeText: {
     color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 12,
+    fontWeight: '800',
+    fontSize: 11.5,
+    letterSpacing: 0.5,
   },
   riskPercentageRow: {
     flexDirection: 'row',
@@ -365,13 +408,13 @@ const styles = StyleSheet.create({
   riskPercentageNumber: {
     fontSize: 42,
     fontWeight: '800',
-    color: AppTheme.colors.primary,
     marginRight: 12,
   },
   riskLastUpdatedText: {
     fontSize: 12,
     color: AppTheme.colors.mutedText,
     flexShrink: 1,
+    lineHeight: 16,
   },
   progressBarTrack: {
     height: 8,
@@ -382,28 +425,33 @@ const styles = StyleSheet.create({
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: AppTheme.colors.primary,
     borderRadius: 4,
   },
   progressScaleLabels: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 18,
+    marginBottom: 16,
   },
   scaleText: {
     fontSize: 11,
     color: AppTheme.colors.mutedText,
   },
-  primaryActionButton: {
+  singleActionButton: {
+    flexDirection: 'row',
     backgroundColor: AppTheme.colors.primary,
     borderRadius: AppTheme.borderRadius.medium,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: AppTheme.colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 2,
   },
-  primaryActionButtonText: {
+  singleActionButtonText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
   metricsContainer: {
@@ -502,7 +550,6 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: AppTheme.colors.success,
     marginRight: 8,
   },
   statusBpmBold: {
@@ -542,87 +589,56 @@ const styles = StyleSheet.create({
     color: AppTheme.colors.mutedText,
     textAlign: 'center',
   },
-  waitingBroadcastBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: AppTheme.borderRadius.medium,
-    padding: 12,
-    marginHorizontal: 16,
-    marginBottom: 16,
-  },
-  waitingBroadcastIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#FDE68A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  waitingBroadcastTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#92400E',
-    marginBottom: 2,
-  },
-  waitingBroadcastText: {
-    fontSize: 11.5,
-    color: '#78350F',
-    lineHeight: 16,
-  },
-  simulationCard: {
-    backgroundColor: '#FFF1F2',
+  realTestCard: {
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECDD3',
     borderRadius: AppTheme.borderRadius.large,
     padding: 16,
     marginBottom: 20,
   },
-  simulationHeaderRow: {
+  realTestHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 12,
   },
-  simulationIconBadge: {
+  realTestIconBadge: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#FFE4E6',
+    backgroundColor: '#FEE2E2',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
   },
-  simulationTitle: {
+  realTestTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#9F1239',
+    color: '#991B1B',
     marginBottom: 2,
   },
-  simulationSubtitle: {
+  realTestSubtitle: {
     fontSize: 11.5,
-    color: '#881337',
+    color: '#B91C1C',
     lineHeight: 16,
   },
-  simulateSpikeButton: {
+  testInferenceButtonCritical: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#E11D48',
+    backgroundColor: '#DC2626',
     borderRadius: AppTheme.borderRadius.medium,
-    paddingVertical: 11,
+    paddingVertical: 12,
     paddingHorizontal: 16,
-    shadowColor: '#E11D48',
+    shadowColor: '#DC2626',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 4,
     elevation: 3,
   },
-  simulateSpikeButtonText: {
+  testInferenceButtonCriticalText: {
     color: '#FFFFFF',
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '700',
   },
 });
