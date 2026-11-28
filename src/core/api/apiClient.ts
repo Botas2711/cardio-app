@@ -6,11 +6,9 @@ import Constants from 'expo-constants';
 // ============================================================================
 export const ACTIVE_API_BASE_URL = 'https://cardio-backend-production-3127.up.railway.app';
 
-// Lista de URLs candidatas para tolerancia y alta disponibilidad
+// Lista de URLs candidatas exclusivas para producción en la nube
 export const FALLBACK_API_BASE_URLS: string[] = [
   'https://cardio-backend-production-3127.up.railway.app',
-  'http://192.168.18.34:8080',
-  'http://localhost:8080',
 ];
 // ============================================================================
 
@@ -93,7 +91,7 @@ export const requestApi = async <T>(
 
     try {
       const abortController = new AbortController();
-      const timeoutTimer = setTimeout(() => abortController.abort(), 3500);
+      const timeoutTimer = setTimeout(() => abortController.abort(), 8000);
 
       const response = await fetch(url, {
         ...fetchConfig,

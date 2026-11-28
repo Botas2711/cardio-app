@@ -915,7 +915,7 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
       deviceStatus.deviceName.trim().length > 0 &&
       deviceStatus.deviceName !== 'Desconectado'
         ? deviceStatus.deviceName
-        : 'Huawei Band (Simulación)';
+        : 'Huawei Band (Simulado)';
     const batteryToSend =
       deviceStatus.batteryPercentage && deviceStatus.batteryPercentage > 0
         ? deviceStatus.batteryPercentage

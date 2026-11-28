@@ -1,10 +1,23 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const APK_FILE_PATH = path.resolve(__dirname, 'cardio-app.apk');
 const SERVER_PORT = 8082;
 const SERVER_HOST = '0.0.0.0';
+
+const getLocalIp = () => {
+  const interfaces = os.networkInterfaces();
+  for (const name of Object.keys(interfaces)) {
+    for (const iface of interfaces[name]) {
+      if (iface.family === 'IPv4' && !iface.internal && !iface.address.startsWith('169.254')) {
+        return iface.address;
+      }
+    }
+  }
+  return 'localhost';
+};
 
 const downloadServer = http.createServer((request, response) => {
   if (request.url === '/' || request.url === '/cardio-app.apk' || request.url === '/download') {
@@ -32,5 +45,6 @@ const downloadServer = http.createServer((request, response) => {
 });
 
 downloadServer.listen(SERVER_PORT, SERVER_HOST, () => {
-  console.log(`Servidor de descarga APK corriendo en http://192.168.18.36:${SERVER_PORT}/`);
+  const ip = getLocalIp();
+  console.log(`Servidor de descarga APK corriendo en http://${ip}:${SERVER_PORT}/cardio-app.apk`);
 });
