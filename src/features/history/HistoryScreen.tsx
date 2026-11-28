@@ -60,7 +60,12 @@ export const HistoryScreen: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
   const fetchSlotDataFromBackend = async (slot: TimeSlotType) => {
-    const targetPatientId = patientProfile.idPaciente || 3;
+    const targetPatientId = patientProfile.idPaciente;
+    if (!targetPatientId || targetPatientId <= 0) {
+      setLivePoints([]);
+      setLiveAverageBpm(null);
+      return;
+    }
     try {
       // 1. Obtener siempre el resumen de las últimas 24 horas del paciente
       const resumen = await getResumen24hApi(targetPatientId);

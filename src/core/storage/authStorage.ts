@@ -110,12 +110,8 @@ export const clearAuthSession = async (): Promise<void> => {
   }
 
   try {
-    await AsyncStorage.multiRemove([
-      STORAGE_KEY_AUTH_TOKEN,
-      STORAGE_KEY_USER_EMAIL,
-      STORAGE_KEY_PATIENT_PROFILE,
-    ]);
-    console.log('[AuthStorage] AsyncStorage limpiado.');
+    await AsyncStorage.clear();
+    console.log('[AuthStorage] AsyncStorage limpiado completamente.');
   } catch (asyncErr) {
     console.warn('[AuthStorage] Error limpiando AsyncStorage:', asyncErr);
   }

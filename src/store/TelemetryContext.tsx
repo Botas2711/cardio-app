@@ -74,20 +74,20 @@ interface TelemetryContextType {
 }
 
 const INITIAL_PATIENT: PatientModel = {
-  idPaciente: 1,
-  idUsuario: 2,
-  correo: 'botas2711@gmail.com',
-  dni: '72849102',
-  nombres: 'Botas',
-  apellidos: 'Aguilar',
-  fullName: 'Botas Aguilar',
-  edad: 44,
+  idPaciente: 0,
+  idUsuario: 0,
+  correo: '',
+  dni: '',
+  nombres: '',
+  apellidos: '',
+  fullName: '',
+  edad: 0,
   location: 'Lima',
   genero: 'MASCULINO',
-  pesoKg: 78.0,
-  tallaCm: 172,
-  imc: 26.4,
-  bodyMassCategory: 'Sobrepeso',
+  pesoKg: 70.0,
+  tallaCm: 170,
+  imc: 24.2,
+  bodyMassCategory: 'Normal',
   obesidad: false,
   tabaquismo: false,
   consumoAlcohol: false,
@@ -253,11 +253,11 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
   }, [isAuthenticated]);
 
   const syncTelemetryWithBackend = async () => {
-    if (!getAuthToken()) {
+    if (!getAuthToken() || !patientProfile.idPaciente || patientProfile.idPaciente <= 0) {
       return;
     }
     try {
-      if (patientProfile.idPaciente) {
+      if (patientProfile.idPaciente > 0) {
         // Consultar telemetría en vivo con inferencia FastAPI y SHAP
         try {
           const liveData = await getLiveTelemetryApi(patientProfile.idPaciente);
@@ -287,6 +287,8 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (Array.isArray(alertsData) && alertsData.length > 0) {
           const mappedAlerts: ClinicalAlertModel[] = alertsData.map(mapBackendAlertToClinicalAlert);
           setAllAlertsList(mappedAlerts);
+        } else {
+          setAllAlertsList([]);
         }
 
         // Consultar contacto de auxilio si no está cargado
@@ -295,6 +297,8 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
             const contacts = await getEmergencyContactsApi(patientProfile.idPaciente);
             if (Array.isArray(contacts) && contacts.length > 0) {
               setEmergencyContact(contacts[0]);
+            } else {
+              setEmergencyContact(null);
             }
           } catch {}
         }
@@ -319,6 +323,9 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         setEmergencyContact(null);
         setCurrentHeartRate(0);
         setCurrentSpo2(0);
+        setCurrentRiskPercentage(0);
+        setCurrentRiskLevel('NORMAL');
+        setCurrentShapExplanation(null);
         setPatientProfile(INITIAL_PATIENT);
       }
     } catch (cleanErr) {
@@ -336,66 +343,70 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       setIsBackendConnected(true);
 
-      const patientId = authRes?.idPaciente || patientProfile.idPaciente || 3;
-      try {
-        let fullPatientData: any = null;
+      const patientId = authRes?.idPaciente || 0;
+      if (patientId > 0) {
         try {
-          fullPatientData = await getMyProfileApi();
-        } catch {
-          fullPatientData = await getPatientProfileApi(patientId);
+          let fullPatientData: any = null;
+          try {
+            fullPatientData = await getMyProfileApi();
+          } catch {
+            fullPatientData = await getPatientProfileApi(patientId);
+          }
+
+          if (fullPatientData) {
+            const bmiVal = fullPatientData.imc || 25.0;
+            let bmiCategory = 'Normal';
+            if (bmiVal >= 25 && bmiVal < 30) bmiCategory = 'Sobrepeso';
+            else if (bmiVal >= 30) bmiCategory = 'Obesidad';
+
+            const nom = fullPatientData.nombres || authRes?.nombres || '';
+            const ape = fullPatientData.apellidos || authRes?.apellidos || '';
+
+            currentProfile = {
+              ...INITIAL_PATIENT,
+              idPaciente: fullPatientData.idPaciente || patientId,
+              idUsuario: fullPatientData.idUsuario || authRes?.idUsuario || 0,
+              correo: fullPatientData.correo || targetEmail,
+              dni: fullPatientData.dni || authRes?.dni || '',
+              nombres: nom,
+              apellidos: ape,
+              fullName: `${nom} ${ape}`.trim(),
+              edad: fullPatientData.edad || 0,
+              genero: fullPatientData.genero || 'MASCULINO',
+              pesoKg: fullPatientData.pesoKg ? Number(fullPatientData.pesoKg) : 70.0,
+              tallaCm: fullPatientData.tallaCm || 170,
+              imc: Number(bmiVal.toFixed(1)),
+              bodyMassCategory: bmiCategory,
+              obesidad: Boolean(fullPatientData.obesidad),
+              tabaquismo: Boolean(fullPatientData.tabaquismo),
+              consumoAlcohol: Boolean(fullPatientData.consumoAlcohol),
+              diabetes: Boolean(fullPatientData.diabetes),
+              antecedentesCv: Boolean(fullPatientData.antecedentesCv),
+              usoMedicacion: Boolean(fullPatientData.usoMedicacion),
+              hipertension: Boolean(fullPatientData.hipertension),
+              tiroides: Boolean(fullPatientData.tiroides),
+              acv: Boolean(fullPatientData.acv),
+              frecuenciaMin: fullPatientData.frecuenciaMin || 60,
+              frecuenciaMax: fullPatientData.frecuenciaMax || 100,
+              notificationsEnabled: true,
+            };
+            setPatientProfile(currentProfile);
+          }
+        } catch (err) {
+          console.log('Error al cargar perfil tras login:', err);
         }
 
-        if (fullPatientData) {
-          const bmiVal = fullPatientData.imc || 31.2;
-          let bmiCategory = 'Normal';
-          if (bmiVal >= 25 && bmiVal < 30) bmiCategory = 'Sobrepeso';
-          else if (bmiVal >= 30) bmiCategory = 'Obesidad';
-
-          const nom = fullPatientData.nombres || 'Agustín';
-          const ape = fullPatientData.apellidos || 'Aguilar';
-
-          currentProfile = {
-            ...INITIAL_PATIENT,
-            idPaciente: fullPatientData.idPaciente || patientId,
-            idUsuario: fullPatientData.idUsuario || 9,
-            correo: fullPatientData.correo || targetEmail,
-            dni: fullPatientData.dni || '14567892',
-            nombres: nom,
-            apellidos: ape,
-            fullName: `${nom} ${ape}`,
-            edad: fullPatientData.edad || 58,
-            genero: fullPatientData.genero || 'MASCULINO',
-            pesoKg: fullPatientData.pesoKg ? Number(fullPatientData.pesoKg) : 82.0,
-            tallaCm: fullPatientData.tallaCm || 162,
-            imc: Number(bmiVal.toFixed(1)),
-            bodyMassCategory: bmiCategory,
-            obesidad: Boolean(fullPatientData.obesidad),
-            tabaquismo: Boolean(fullPatientData.tabaquismo),
-            consumoAlcohol: Boolean(fullPatientData.consumoAlcohol),
-            diabetes: Boolean(fullPatientData.diabetes),
-            antecedentesCv: Boolean(fullPatientData.antecedentesCv),
-            usoMedicacion: Boolean(fullPatientData.usoMedicacion),
-            hipertension: Boolean(fullPatientData.hipertension),
-            tiroides: Boolean(fullPatientData.tiroides),
-            acv: Boolean(fullPatientData.acv),
-            frecuenciaMin: fullPatientData.frecuenciaMin || 60,
-            frecuenciaMax: fullPatientData.frecuenciaMax || 100,
-            notificationsEnabled: true,
-          };
-          setPatientProfile(currentProfile);
+        // Cargar contacto de auxilio desde Spring Boot
+        try {
+          const contacts = await getEmergencyContactsApi(patientId);
+          if (Array.isArray(contacts) && contacts.length > 0) {
+            setEmergencyContact(contacts[0]);
+          } else {
+            setEmergencyContact(null);
+          }
+        } catch (err) {
+          console.log('Error al cargar contactos tras login:', err);
         }
-      } catch (err) {
-        console.log('Error al cargar perfil tras login:', err);
-      }
-
-      // Cargar contacto de auxilio desde Spring Boot
-      try {
-        const contacts = await getEmergencyContactsApi(patientId);
-        if (Array.isArray(contacts) && contacts.length > 0) {
-          setEmergencyContact(contacts[0]);
-        }
-      } catch (err) {
-        console.log('Error al cargar contactos tras login:', err);
       }
     } catch (error) {
       console.log('Error al conectar con backend durante login:', error);
@@ -423,6 +434,9 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     setIsBackendConnected(false);
     setCurrentHeartRate(0);
     setCurrentSpo2(0);
+    setCurrentRiskPercentage(0);
+    setCurrentRiskLevel('NORMAL');
+    setCurrentShapExplanation(null);
     setAllAlertsList([]);
     setEmergencyContact(null);
     setPatientProfile(INITIAL_PATIENT);
@@ -642,9 +656,11 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         isAlertSoundActiveRef.current = false;
 
         // Notificar inmediatamente al backend para que el portal web actualice a "Desconectado" en tiempo real
-        const targetPatientId = patientProfileRef.current?.idPaciente || 3;
-        sendTelemetryReadingApi(targetPatientId, 0, false, 'Desconectado', 0, 0)
-          .catch((err) => console.log('Aviso notificando desconexión BLE al backend:', err));
+        const targetPatientId = patientProfileRef.current?.idPaciente;
+        if (targetPatientId && targetPatientId > 0) {
+          sendTelemetryReadingApi(targetPatientId, 0, false, 'Desconectado', 0, 0)
+            .catch((err) => console.log('Aviso notificando desconexión BLE al backend:', err));
+        }
       });
 
       setDeviceStatus({
@@ -659,9 +675,9 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
       setIsRealDeviceConnected(true);
 
       // Reportar al backend que el dispositivo inteligente se ha conectado si ya hay pulso registrado
-      if (currentHeartRate > 0) {
+      if (currentHeartRate > 0 && patientProfile.idPaciente && patientProfile.idPaciente > 0) {
         sendTelemetryReadingApi(
-          patientProfile.idPaciente || 3,
+          patientProfile.idPaciente,
           currentHeartRate,
           true,
           device.name || result.deviceName || 'Smartwatch',
@@ -738,7 +754,10 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
 
         const tiempoTranscurrido = now - lastIngestTimestampRef.current;
         const tiempoDesdeUltimoAnomalo = now - lastAnomalyIngestTimestampRef.current;
-        const targetPatientId = patientProfile.idPaciente || 1;
+        const targetPatientId = patientProfile.idPaciente;
+        if (!targetPatientId || targetPatientId <= 0) {
+          return;
+        }
         const currentSpo2Val =
           reading.spo2Percentage && reading.spo2Percentage > 0
             ? reading.spo2Percentage
@@ -856,9 +875,11 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     isAlertSoundActiveRef.current = false;
 
     // Notificar inmediatamente al backend para que el frontend web cambie a "Desconectado" al instante
-    const targetPatientId = patientProfileRef.current?.idPaciente || 3;
-    sendTelemetryReadingApi(targetPatientId, 0, false, 'Desconectado', 0, 0)
-      .catch((err) => console.log('Aviso notificando desconexión al backend:', err));
+    const targetPatientId = patientProfileRef.current?.idPaciente;
+    if (targetPatientId && targetPatientId > 0) {
+      sendTelemetryReadingApi(targetPatientId, 0, false, 'Desconectado', 0, 0)
+        .catch((err) => console.log('Aviso notificando desconexión al backend:', err));
+    }
   };
 
   const refreshProfileData = async (): Promise<void> => {
@@ -922,8 +943,15 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         : 95;
     const spo2ToSend = currentSpo2 && currentSpo2 > 0 ? currentSpo2 : 98;
 
+    const targetPatientId = patientProfile.idPaciente;
+    if (!targetPatientId || targetPatientId <= 0) {
+      return {
+        success: false,
+        message: 'No hay paciente autenticado para enviar telemetría.',
+      };
+    }
+
     try {
-      const targetPatientId = patientProfile.idPaciente || 1;
       const result = await sendTelemetryReadingApi(
         targetPatientId,
         pulseValue,
@@ -1016,15 +1044,17 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // Enviar al backend para persistencia en base de datos
     try {
-      const targetPatientId = patientProfile.idPaciente || 1;
-      await sendTelemetryReadingApi(
-        targetPatientId,
-        targetBpm,
-        true,
-        'Huawei Band (Simulación)',
-        90,
-        96
-      );
+      const targetPatientId = patientProfile.idPaciente;
+      if (targetPatientId && targetPatientId > 0) {
+        await sendTelemetryReadingApi(
+          targetPatientId,
+          targetBpm,
+          true,
+          'Huawei Band (Simulación)',
+          90,
+          96
+        );
+      }
     } catch (err) {
       console.log('Aviso enviando muestra simulada al backend:', err);
     }
